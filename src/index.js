@@ -40,7 +40,7 @@ const SpellCheckerApp = () => {
 		if ( limit > 0 && allText.length > limit ) {
 			alert( sprintf( 
 				/* translators: %d: character count */
-				__( '현재 글이 %d자입니다. 네이버는 300자까지만 지원하므로, 검사가 끊길 수 있습니다. 긴 글은 바른한글 검사기를 이용해 보세요!', 'namoman-korean-speller' ), 
+				__( '현재 글이 %d자입니다. 네이버는 300자까지만 지원하므로, 검사가 끊길 수 있습니다. 긴 글은 부산대 바른한글 또는 바른AI 검사기를 이용해 보세요!', 'namoman-korean-speller' ), 
 				allText.length 
 			) );
 		}
@@ -115,7 +115,14 @@ const SpellCheckerApp = () => {
 						style={{ justifyContent: 'center', backgroundColor: '#2563eb', border: 'none', height: '42px', fontWeight: 'bold' }}
 						onClick={ () => handleCopyAndGo( 'https://nara-speller.co.kr/speller/' ) }
 					>
-						{ __( '🚀 대용량 검사 실행 (바른한글)', 'namoman-korean-speller' ) }
+						{ __( '🚀 부산대 바른한글 검사 (nara-speller)', 'namoman-korean-speller' ) }
+					</Button>
+					<Button 
+						isSecondary 
+						style={{ justifyContent: 'center', height: '38px' }}
+						onClick={ () => handleCopyAndGo( 'https://bareun.ai/correct' ) }
+					>
+						{ __( '바른AI 웹 검사 (bareun.ai/correct)', 'namoman-korean-speller' ) }
 					</Button>
 					<Button 
 						isSecondary 
@@ -165,7 +172,7 @@ const SpellCheckerApp = () => {
 			</PanelBody>
 
 			<div style={{ padding: '20px', fontSize: '11px', color: '#94a3b8', textAlign: 'center', lineHeight: '1.4' }}>
-				{ __( '* 긴 글은 바른한글 검사기를 추천하며, 반영 시 블록 구조가 완벽하게 유지됩니다.', 'namoman-korean-speller' ) }
+				{ __( '* 긴 글은 부산대 바른한글 또는 바른AI 검사기를 추천하며, 반영 시 블록 구조가 완벽하게 유지됩니다.', 'namoman-korean-speller' ) }
 			</div>
 		</div>
 	);

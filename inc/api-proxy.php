@@ -5,12 +5,9 @@ if ( ! defined( 'ABSPATH' ) ) {
 
 class Namoman_Korean_Speller_Proxy {
 
-	// Bareun AI (fallback only)
-	private static $bareun_api_key = 'koba-T4EA55Q-T7XU36Q-VKG5AEI-577PJ5Q';
-
 	/**
 	 * Main entry point.
-	 * Priority: 1) Naver  2) Bareun AI
+	 * Priority: 1) Naver  2) Bareun AI (if API key configured)
 	 */
 	public static function check( $text ) {
 		if ( empty( trim( $text ) ) ) {
@@ -23,13 +20,28 @@ class Namoman_Korean_Speller_Proxy {
 			return $naver_result;
 		}
 
-		// --- 2순위: 바른AI (폴백) ---
-		$bareun_result = self::check_bareun( $text );
+		// --- 2순위: 바른AI (폴백, 개인별 키 우선 → 사이트 전역 키) ---
+		$user_id        = function_exists( 'get_current_user_id' ) ? get_current_user_id() : 0;
+		$bareun_api_key = $user_id ? trim( (string) get_user_meta( $user_id, 'namoman_kp_bareun_api_key', true ) ) : '';
+		if ( '' === $bareun_api_key ) {
+			$bareun_api_key = trim( (string) get_option( 'namoman_kp_bareun_api_key', '' ) );
+		}
+		if ( '' === $bareun_api_key ) {
+			return new WP_Error(
+				'bareun_no_key',
+				'네이버 검사기가 응답하지 않습니다 (' . $naver_result->get_error_message() . '). 바른AI 폴백을 사용하려면 [프로필] 또는 [설정 → Korean Speller]에서 개인/공용 API 키를 입력해 주세요.'
+			);
+		}
+
+		$bareun_result = self::check_bareun( $text, $bareun_api_key );
 		if ( ! is_wp_error( $bareun_result ) ) {
 			return $bareun_result;
 		}
 
-		return new WP_Error( 'all_failed', '모든 검사 엔진이 응답하지 않습니다. (네이버: ' . $naver_result->get_error_message() . ')' );
+		return new WP_Error(
+			'all_failed',
+			'모든 검사 엔진이 응답하지 않습니다. (네이버: ' . $naver_result->get_error_message() . ' / 바른AI: ' . $bareun_result->get_error_message() . ')'
+		);
 	}
 
 	// =========================================================
@@ -159,37 +171,56 @@ class Namoman_Korean_Speller_Proxy {
 	// =========================================================
 	// 2순위: 바른AI (폴백)
 	// =========================================================
-	private static function check_bareun( $text ) {
-		$response = wp_remote_post( 'https://api.bareun.ai/bareun.RevisionService/CorrectError', array(
-			'headers' => array(
-				'Content-Type' => 'application/json',
-				'api-key'      => self::$bareun_api_key,
-			),
-			'body'    => json_encode( array(
-				'document'      => array( 'content' => $text, 'language' => 'ko-KR' ),
-				'encoding_type' => 'UTF8',
-			) ),
-			'timeout' => 20,
-		) );
+	private static function check_bareun( $text, $api_key ) {
+		// 바른AI는 교정 항목이 많을 때 응답 시간이 길어질 수 있어 350자 단위로 분할
+		$chunks        = self::split_text( $text, 350 );
+		$combined_html = '';
+		$total_errata  = 0;
 
-		if ( is_wp_error( $response ) ) {
-			return $response;
+		foreach ( $chunks as $chunk ) {
+			$response = wp_remote_post( 'https://api.bareun.ai/bareun.RevisionService/CorrectError', array(
+				'headers' => array(
+					'Content-Type' => 'application/json',
+					'api-key'      => $api_key,
+				),
+				'body'    => wp_json_encode( array(
+					'document'      => array( 'content' => $chunk, 'language' => 'ko_KR' ),
+					'encoding_type' => 'UTF8',
+				) ),
+				'timeout' => 30,
+			) );
+
+			if ( is_wp_error( $response ) ) {
+				return $response;
+			}
+
+			$data = json_decode( wp_remote_retrieve_body( $response ), true );
+			if ( ! is_array( $data ) || ( ! isset( $data['revised'] ) && ! isset( $data['revisedBlocks'] ) && ! isset( $data['revised_blocks'] ) ) ) {
+				return new WP_Error( 'bareun_failed', '바른AI 응답 오류' );
+			}
+
+			$formatted      = self::format_bareun_response( $data );
+			$combined_html .= ( $combined_html !== '' ? ' ' : '' ) . $formatted['html'];
+			$total_errata  += $formatted['errata_count'];
 		}
 
-		$data = json_decode( wp_remote_retrieve_body( $response ), true );
-
-		if ( isset( $data['revised'] ) || isset( $data['revised_blocks'] ) ) {
-			return self::format_bareun_response( $data );
-		}
-
-		return new WP_Error( 'bareun_failed', '바른AI 응답 오류' );
+		return array(
+			'html'         => $combined_html,
+			'errata_count' => $total_errata,
+			'engine'       => 'bareun',
+			'timestamp'    => time(),
+		);
 	}
 
-	private static function format_bareun_response( $data ) {
-		$origin  = isset( $data['origin'] )  ? $data['origin']  : '';
-		$revised = isset( $data['revised'] ) ? $data['revised'] : '';
+	/**
+	 * 바른AI 응답(camelCase: revisedBlocks, tokensCount 등)을 하이라이트 HTML로 변환합니다.
+	 */
+	public static function format_bareun_response( $data ) {
+		$origin  = isset( $data['origin'] ) ? (string) $data['origin'] : '';
+		$revised = isset( $data['revised'] ) ? (string) $data['revised'] : '';
+		$blocks  = $data['revisedBlocks'] ?? ( $data['revised_blocks'] ?? array() );
 
-		if ( $origin === $revised ) {
+		if ( $origin === $revised || empty( $blocks ) || ! is_array( $blocks ) ) {
 			return array(
 				'html'         => esc_html( $origin ),
 				'errata_count' => 0,
@@ -198,26 +229,12 @@ class Namoman_Korean_Speller_Proxy {
 			);
 		}
 
-		// Build type map from revised_blocks for better color coding
-		$block_type_map = array();
-		if ( isset( $data['revised_blocks'] ) && is_array( $data['revised_blocks'] ) ) {
-			foreach ( $data['revised_blocks'] as $block ) {
-				$o = isset( $block['origin'] )  ? $block['origin']  : '';
-				$r = isset( $block['revised'] ) ? $block['revised'] : '';
-				if ( empty( $o ) || $o === $r ) continue;
-				$oc = preg_replace( '/\s+/u', '', $o );
-				$rc = preg_replace( '/\s+/u', '', $r );
-				$block_type_map[ $o ] = ( $oc === $rc || mb_strlen( $oc ) !== mb_strlen( $rc ) ) ? 're_green' : 're_red';
-			}
-		}
-
-		// Always use full diff to catch ALL differences (blocks may miss some)
-		$highlighted_html = self::diff_highlight( $origin, $revised, $block_type_map );
-		preg_match_all( '/<span /', $highlighted_html, $m );
+		$errata_count     = 0;
+		$highlighted_html = self::diff_highlight( $origin, $blocks, $errata_count );
 
 		return array(
 			'html'         => $highlighted_html,
-			'errata_count' => count( $m[0] ),
+			'errata_count' => $errata_count,
 			'engine'       => 'bareun',
 			'timestamp'    => time(),
 		);
@@ -256,49 +273,102 @@ class Namoman_Korean_Speller_Proxy {
 		return $chunks;
 	}
 
-	/** 원문-교정문 토큰 레벨 diff → 색상 하이라이트 HTML */
-	private static function diff_highlight( $origin, $revised, $block_type_map = array() ) {
+	/**
+	 * 바른AI revisedBlocks의 UTF-8 바이트 오프셋(beginOffset, length) 및 category 기준으로
+	 * 원문을 정확하게 치환·하이라이트합니다.
+	 */
+	public static function diff_highlight( $origin, $blocks, &$errata_count = 0 ) {
 		$style_map = array(
-			're_red'    => 'color:#ef4444;background:#fee2e2;border-bottom:2px solid #ef4444;font-weight:bold;padding:0 2px;border-radius:3px;cursor:pointer;',
-			're_green'  => 'color:#10b981;background:#d1fae5;border-bottom:2px solid #10b981;font-weight:bold;padding:0 2px;border-radius:3px;cursor:pointer;',
-			're_blue'   => 'color:#3b82f6;background:#dbeafe;border-bottom:2px solid #3b82f6;font-weight:bold;padding:0 2px;border-radius:3px;cursor:pointer;',
+			're_red'   => 'color:#ef4444;background:#fee2e2;border-bottom:2px solid #ef4444;font-weight:bold;padding:0 2px;border-radius:3px;cursor:pointer;',
+			're_green' => 'color:#10b981;background:#d1fae5;border-bottom:2px solid #10b981;font-weight:bold;padding:0 2px;border-radius:3px;cursor:pointer;',
+			're_blue'  => 'color:#3b82f6;background:#dbeafe;border-bottom:2px solid #3b82f6;font-weight:bold;padding:0 2px;border-radius:3px;cursor:pointer;',
 		);
 
-		$orig_tokens = preg_split( '/(\s+)/u', $origin,  -1, PREG_SPLIT_DELIM_CAPTURE | PREG_SPLIT_NO_EMPTY );
-		$rev_tokens  = preg_split( '/(\s+)/u', $revised, -1, PREG_SPLIT_DELIM_CAPTURE | PREG_SPLIT_NO_EMPTY );
+		// beginOffset 기준 오름차순 정렬
+		usort( $blocks, function( $a, $b ) {
+			$a_orig = isset( $a['origin'] ) && is_array( $a['origin'] ) ? $a['origin'] : array();
+			$b_orig = isset( $b['origin'] ) && is_array( $b['origin'] ) ? $b['origin'] : array();
+			$a_pos  = (int) ( $a_orig['beginOffset'] ?? $a_orig['begin_offset'] ?? PHP_INT_MAX );
+			$b_pos  = (int) ( $b_orig['beginOffset'] ?? $b_orig['begin_offset'] ?? PHP_INT_MAX );
+			return $a_pos <=> $b_pos;
+		} );
 
-		$html = '';
-		$oi   = 0;
-		$ri   = 0;
-		$oc   = count( $orig_tokens );
-		$rc   = count( $rev_tokens );
+		$html         = '';
+		$cursor       = 0;
+		$origin_bytes = strlen( $origin );
+		$errata_count = 0;
 
-		while ( $oi < $oc || $ri < $rc ) {
-			$o = isset( $orig_tokens[ $oi ] ) ? $orig_tokens[ $oi ] : '';
-			$r = isset( $rev_tokens[ $ri ]  ) ? $rev_tokens[ $ri ]  : '';
-
-			if ( trim( $o ) === '' && trim( $r ) === '' ) {
-				$html .= $r; $oi++; $ri++; continue;
-			}
-			if ( $o === $r ) {
-				$html .= esc_html( $r ); $oi++; $ri++; continue;
-			}
-
-			// Use block_type_map if available for accurate color
-			if ( isset( $block_type_map[ $o ] ) ) {
-				$class = $block_type_map[ $o ];
-			} else {
-				$oc_str = preg_replace( '/\s+/u', '', $o );
-				$rc_str = preg_replace( '/\s+/u', '', $r );
-				$class  = ( $oc_str === $rc_str || mb_strlen( $oc_str ) !== mb_strlen( $rc_str ) ) ? 're_green' : 're_red';
+		foreach ( $blocks as $block ) {
+			if ( ! isset( $block['origin'] ) || ! is_array( $block['origin'] ) ) {
+				continue;
 			}
 
+			$orig_obj = $block['origin'];
+			$begin    = $orig_obj['beginOffset'] ?? $orig_obj['begin_offset'] ?? null;
+			$length   = $orig_obj['length'] ?? null;
+
+			if ( null === $begin || null === $length ) {
+				continue;
+			}
+
+			$begin  = (int) $begin;
+			$length = (int) $length;
+
+			if ( $begin < $cursor || $begin > $origin_bytes || $length < 0 ) {
+				continue;
+			}
+			if ( $begin + $length > $origin_bytes ) {
+				$length = $origin_bytes - $begin;
+			}
+
+			$orig_slice = substr( $origin, $begin, $length );
+			$orig_text  = isset( $orig_obj['content'] ) && $orig_obj['content'] !== '' ? (string) $orig_obj['content'] : $orig_slice;
+			$rev_text   = isset( $block['revised'] ) ? (string) $block['revised'] : '';
+
+			if ( $orig_text === $rev_text ) {
+				continue;
+			}
+
+			// 직전 커서부터 현재 블록 시작 전까지의 원문 유지
+			if ( $begin > $cursor ) {
+				$html .= esc_html( substr( $origin, $cursor, $begin - $cursor ) );
+			}
+
+			$class = self::resolve_bareun_class( $block, $orig_text, $rev_text );
 			$style = $style_map[ $class ];
-			$title = '클릭하여 교정: ' . $o . ' → ' . $r;
-			$html .= "<span class='{$class}' style='{$style}' title='" . esc_attr( $title ) . "' data-orig='" . esc_attr( $o ) . "' data-rev='" . esc_attr( $r ) . "'>" . esc_html( $o ) . "</span>";
+			$title = '클릭하여 교정: ' . $orig_text . ' → ' . $rev_text;
 
-			$oi++; $ri++;
+			$html .= "<span class='{$class}' style='{$style}' title='" . esc_attr( $title ) . "' data-orig='" . esc_attr( $orig_text ) . "' data-rev='" . esc_attr( $rev_text ) . "'>" . esc_html( $orig_text ) . "</span>";
+
+			$errata_count++;
+			$cursor = $begin + $length;
 		}
+
+		if ( $cursor < $origin_bytes ) {
+			$html .= esc_html( substr( $origin, $cursor ) );
+		}
+
 		return $html;
+	}
+
+	/** revisions[].category를 CSS 클래스(re_red/re_green/re_blue)로 매핑 */
+	private static function resolve_bareun_class( $block, $orig_text, $rev_text ) {
+		$revisions = isset( $block['revisions'] ) && is_array( $block['revisions'] ) ? $block['revisions'] : array();
+		foreach ( $revisions as $rev ) {
+			$category = strtoupper( (string) ( $rev['category'] ?? '' ) );
+			if ( 'SPACING' === $category ) {
+				return 're_green';
+			}
+			if ( 'TYPO' === $category || 'SPELLING' === $category ) {
+				return 're_red';
+			}
+			if ( 'GRAMMAR' === $category || 'GRAMMER' === $category || 'STANDARD' === $category || 'WORD_CHOICE' === $category || '' !== $category ) {
+				return 're_blue';
+			}
+		}
+
+		$oc_str = preg_replace( '/\s+/u', '', $orig_text );
+		$rc_str = preg_replace( '/\s+/u', '', $rev_text );
+		return ( $oc_str === $rc_str ) ? 're_green' : 're_red';
 	}
 }

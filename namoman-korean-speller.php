@@ -2,7 +2,7 @@
 /**
  * Plugin Name:       Namoman Korean Speller
  * Description:       A safe and smart Korean spell checking tool for Gutenberg. Preserve your HTML formatting while fixing spelling and grammar.
- * Version:           1.1.3
+ * Version:           1.1.4
  * Author:            namoman
  * Author URI:        https://namoman.com
  * License:           GPL v2 or later
@@ -16,6 +16,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 }
 
 require_once plugin_dir_path( __FILE__ ) . 'inc/api-proxy.php';
+require_once plugin_dir_path( __FILE__ ) . 'inc/admin-settings.php';
 
 class Namoman_Korean_Speller {
 	private static $instance = null;
@@ -30,6 +31,9 @@ class Namoman_Korean_Speller {
 	private function __construct() {
 		add_action( 'enqueue_block_editor_assets', array( $this, 'enqueue_assets' ) );
 		add_action( 'rest_api_init', array( $this, 'register_rest_routes' ) );
+		if ( is_admin() ) {
+			Namoman_Korean_Speller_Admin::init();
+		}
 	}
 
 	public function enqueue_assets() {

@@ -4,7 +4,7 @@ Tags: korean, spell check, grammar, speller, writing
 Requires at least: 5.0
 Tested up to: 7.0
 Requires PHP: 7.0
-Stable tag: 1.1.3
+Stable tag: 1.1.4
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -120,6 +120,12 @@ To build the minified/production assets:
 3. Start using it by clicking the 'ABC Check' icon in the Gutenberg editor.
 
 == Changelog ==
+
+= 1.1.4 =
+* Removed hardcoded Bareun AI API key and added per-user Profile (`namoman_kp_bareun_api_key` user meta) and site-wide Settings (Settings -> Korean Speller) API key configuration.
+* Fixed Bareun AI REST JSON parsing for camelCase fields (`revisedBlocks`, `tokensCount`), updated language code to `ko_KR`, adjusted chunking to 350 chars, and increased timeout to 30 seconds.
+* Rewrote `diff_highlight()` to use Bareun `revisedBlocks` UTF-8 byte offsets (`beginOffset`, `length`) and `revisions[].category` so spacing changes no longer shift subsequent tokens.
+* Clarified sidebar button labels between Pusan National Univ. (`nara-speller.co.kr`) and Bareun AI (`bareun.ai/correct`).
 
 = 1.1.3 =
 * Updated Author URI to https://namoman.com with HTTPS and verified via DNS TXT record.

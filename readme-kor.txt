@@ -4,7 +4,7 @@ Tags: korean, spell check, grammar, speller, 맞춤법, 검사기, 구텐베르�
 Requires at least: 5.0
 Tested up to: 7.0
 Requires PHP: 7.0
-Stable tag: 1.1.3
+Stable tag: 1.1.4
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -84,6 +84,12 @@ License URI: https://www.gnu.org/licenses/gpl-2.0.html
 2. 외부 검사기 연동 및 정밀 반영 화면
 
 == Changelog ==
+
+= 1.1.4 =
+* 하드코딩된 바른AI API 키를 제거하고 사용자 프로필(개인별 키 우선) 및 관리자 설정 화면(설정 → Korean Speller)에서 `namoman_kp_bareun_api_key`를 입력·저장하도록 개선.
+* 바른AI REST 응답(camelCase: `revisedBlocks`, `tokensCount`) 파싱 수정, 언어 코드를 `ko_KR`로 변경, 청크 분할(350자) 및 타임아웃(30초) 보강.
+* `diff_highlight()`를 UTF-8 바이트 오프셋(`beginOffset`, `length`) 및 `revisions[].category` 기반으로 재작성하여 띄어쓰기 변경 시 뒤쪽 토큰 밀림 버그 해결.
+* 사이드바 버튼 라벨을 부산대 바른한글(`nara-speller.co.kr`)과 바른AI 웹(`bareun.ai/correct`)으로 명확히 구분.
 
 = 1.1.3 =
 * 접속 타임아웃 문제를 해결하기 위해 Author URI를 HTTPS 프로토콜(https://namoman.com)로 업데이트하고 DNS TXT 레코드 인증 추가.
